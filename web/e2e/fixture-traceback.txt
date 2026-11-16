@@ -1,0 +1,10 @@
+Why does this fail?
+Traceback (most recent call last):
+  File "/home/dev/scripts/read_snippet.py", line 4, in <module>
+    agent_readonly.execute_approved_tool("read_repository_snippet", {"path": "main.py", "start_line": 30, "end_line": 40})
+  File "tools/agent_readonly.py", line 131, in execute_approved_tool
+    result = repo.read_repository_snippet(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "tools/repository_search.py", line 462, in read_repository_snippet
+    raise ValueError(f"Requested range is outside file ({len(lines)} lines)")
+ValueError: Requested range is outside file (22 lines)

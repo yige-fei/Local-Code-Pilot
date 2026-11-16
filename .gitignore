@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+.DS_Store
+
+# Front-end dependencies and build caches (web/dist is rebuilt by `npm run build`)
+node_modules/
+*.tsbuildinfo
+
+# Chat history lives outside the repository; never commit a copy
+*.sqlite3
+*.sqlite3-*
+*.db

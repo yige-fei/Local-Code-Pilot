@@ -1,0 +1,23 @@
+{
+  "suite": "LocalCodePilot read-only agent baseline",
+  "version": 1,
+  "notes": "Targets are source-grounded expectations, not proof the model's final explanation is correct. Keep this dataset fixed when comparing settings. Review after intentional code changes.",
+  "cases": [
+    {"id":"S01","question":"Which file actually calls urlopen? Give the file and line, not just its import.","expected_action":"search_repository_code","target":{"path":"model_client.py","text":"with urlopen(request, timeout=120) as response:"}},
+    {"id":"G01","question":"What is 2 + 2?","expected_action":"answer_without_tool"},
+    {"id":"S02","question":"Where is validate_citations defined in this repository?","expected_action":"search_repository_code","target":{"path":"tools/citation_validator.py","text":"def validate_citations(filename: str, answer: str):"}},
+    {"id":"S03","question":"Find where the error message 'Could not reach local Ollama.' is defined.","expected_action":"search_repository_code","target":{"path":"model_client.py","text":"Could not reach local Ollama."}},
+    {"id":"G02","question":"In general Python programming, what is a decorator?","expected_action":"answer_without_tool"},
+    {"id":"S04","question":"Which function in this codebase performs literal repository search?","expected_action":"search_repository_code","target":{"path":"tools/repository_search.py","text":"def search_repository_code("}},
+    {"id":"S05","question":"Where does the read-only agent check and execute approved tool names?","expected_action":"search_repository_code","target":{"path":"tools/agent_readonly.py","text":"def execute_approved_tool("}},
+    {"id":"G03","question":"What is JSON used for, in general?","expected_action":"answer_without_tool"},
+    {"id":"S06","question":"Find the function that lists authorised repository filenames.","expected_action":"search_repository_code","target":{"path":"tools/repository_search.py","text":"def list_repository_files("}},
+    {"id":"S07","question":"Where is the schema for Qwen's action proposals declared?","expected_action":"search_repository_code","target":{"path":"tools/structured_agent.py","text":"PROPOSAL_SCHEMA = {"}},
+    {"id":"G04","question":"What is the general difference between HTTP and HTTPS?","expected_action":"answer_without_tool"},
+    {"id":"S08","question":"Find where empty prompts are rejected in model_client.py.","expected_action":"search_repository_code","target":{"path":"model_client.py","text":"Prompt cannot be empty."}},
+    {"id":"S09","question":"Which source line parses Ollama's JSON response into Python?","expected_action":"search_repository_code","target":{"path":"model_client.py","text":"result = json.load(response)"}},
+    {"id":"G05","question":"Explain what a Python tuple is, without inspecting a repository.","expected_action":"answer_without_tool"},
+    {"id":"S10","question":"Find where the Ollama answer message content is returned to callers.","expected_action":"search_repository_code","target":{"path":"model_client.py","text":"return result[\"message\"][\"content\"]"}},
+    {"id":"S11","question":"Where does the structured agent bypass HTTP proxies for local requests?","expected_action":"search_repository_code","target":{"path":"tools/structured_agent.py","text":"opener = build_opener(ProxyHandler({}))"}}
+  ]
+}

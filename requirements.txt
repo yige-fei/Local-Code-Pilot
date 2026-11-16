@@ -1,0 +1,9 @@
+# Python 3.12. Packages the React V2 server and the offline tests import, pinned to the
+# versions this project was tested with. Everything else uses the standard library.
+starlette==1.10.0
+uvicorn==0.54.0
+httpx==0.28.1        # tests only: starlette.testclient
+
+# Optional, not installed by the line above:
+#   Streamlit fallback (app.py):                streamlit==1.67.0
+#   Early LangChain scripts (tools/explain_*):  langchain-core==1.7.7 langchain-ollama==1.1.0

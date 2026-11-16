@@ -1,0 +1,10 @@
+# Read by `streamlit run` when launched from the project root.
+[server]
+address = "127.0.0.1"   # localhost only
+headless = true         # do not open or prompt; print the URL instead
+
+[browser]
+gatherUsageStats = false   # no Streamlit usage telemetry
+
+[client]
+toolbarMode = "minimal"
