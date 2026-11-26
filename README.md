@@ -1,33 +1,104 @@
 # LocalCodePilot
 
-Local-first AI coding harness for Apple Silicon.
+Local-first AI coding assistant for Apple Silicon. It runs a local Qwen2.5-Coder 3B model through
+Ollama, reads only its own repository, and has a supervised AI Agent mode.
 
-## Current implementation
-- Qwen2.5-Coder 3B via Ollama
-- Python API integration
-- Local inference
+**Status:** a personal project, tested on one machine (macOS 14.4, Apple Silicon). Its paths are
+hardcoded and a fresh install has not been verified, so it is **not yet generally reproducible**; see
+[Limitations](#limitations).
 
-## Planned
-- LangChain / LangGraph orchestration
-- Read-only repository inspection
-- MCP integration
-- Code-grounded explanations
-- Evaluation and permission controls
+## Implemented
+
+- **Local inference** with Qwen2.5-Coder 3B via Ollama on `127.0.0.1:11434`. No cloud model is used.
+- **React web interface (V2)** with a localhost-only API and persistent local chat history (SQLite). It
+  offers General chat, Search codebase (source-first, with View code and Explain this code), Multi-file
+  investigation, and Debug traceback.
+- **Streamlit interface (V1)**, kept as a fallback.
+- **Read-only repository inspection** with citation-location checks. A fixed benchmark is in
+  `evals/benchmark_v1.json`, with fixture checks.
+- **AI Agent mode**: a supervised LangGraph agent from
+  [langchain-harness-lab](https://github.com/yige-fei/langchain-harness-lab). It can propose one
+  [SamToolkit](https://github.com/yige-fei/sam-toolkit-mcp) MCP file check or one Wikipedia search per
+  request, and only runs it after your approval. See [AI Agent mode](#ai-agent-mode).
+
+## Not implemented
+
+- Streamed answers.
+- File editing, applying patches, or running code. Patches are only ever proposed as text.
+- An agent that makes more than one tool call per request, or that reads files other than SamToolkit's
+  `examples/` workspace.
+- Live general web search. The agent's only online source is Wikipedia, after approval.
+  SamToolkit's own `web_search` stays locked.
+- Platforms other than macOS, and a configurable install location.
+
+## Required layout and requirements (this release)
+
+The paths are hardcoded, so clone to exactly these locations. `git clone` would otherwise create
+`Local-Code-Pilot/`.
+
+```
+~/LocalCodePilot/                        this repository (required by Search codebase, Debug traceback, Explain)
+~/MCP-Toolbox/langchain-harness-lab/     only for AI Agent mode, with its own .venv
+~/MCP-Toolbox/sam-toolkit-mcp/           only for AI Agent mode, with its own .venv (used by the harness)
+```
+
+| Hardcoded path | Where |
+|---|---|
+| `~/LocalCodePilot` | `tools/repository_search.py` (`REPOSITORIES`), `tools/explain_source.py` (`ROOT`) |
+| `~/MCP-Toolbox/langchain-harness-lab/.venv/bin/python`, `supervisor_5b.py` | `server/agent_bridge.py` (`LAB`, `LAB_PYTHON`, `SUPERVISOR`) |
+| `~/MCP-Toolbox/sam-toolkit-mcp/examples` (shown as the agent's workspace) | `server/agent_bridge.py` (`WORKSPACE_LABEL`) |
+
+Requirements:
+
+- macOS on Apple Silicon.
+- Python 3.12. Tested with 3.12.6. The harness for AI Agent mode needs the python.org installer build;
+  see its README.
+- Node.js 20.19+. Tested with Node 26.0.0.
+- [Ollama](https://ollama.com) with `hf.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF:Q4_K_M` (about 2.1 GB).
+  Tested with Ollama 0.40.18. See [Licences](#licences).
+- Google Chrome, only for the browser checks.
 
 ## Setup from a fresh clone
 
-Requires Python 3.12, Node.js 20.19+ and [Ollama](https://ollama.com) running locally with the model
-the coding functions use:
-
+    git clone https://github.com/yige-fei/Local-Code-Pilot.git ~/LocalCodePilot
+    cd ~/LocalCodePilot
     ollama pull hf.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF:Q4_K_M
     python3.12 -m venv .venv
     .venv/bin/python -m pip install -r requirements.txt
     cd web && npm ci && npm run build && cd ..
 
-Offline checks (no model needed):
+For AI Agent mode, first set up SamToolkit, then the harness, at the paths above (see their READMEs).
+Without them, every other function still works. The agent status then reports "The agent harness is not
+installed at ~/MCP-Toolbox/langchain-harness-lab." and no agent run can start.
 
-    .venv/bin/python -B -m unittest discover -s tests
-    .venv/bin/python -B tools/benchmark_agent.py --check-fixtures
+These steps have **not** been re-run on a clean machine.
+
+## Verify
+
+Offline checks (no model needed). Results from 2026-11-26 are shown on the right.
+
+    .venv/bin/python -B -m unittest discover -s tests                 # 264 tests OK
+    .venv/bin/python -B tools/benchmark_agent.py --check-fixtures     # source targets 11/11, no model requests
+    cd web && npm run typecheck && cd ..                              # OK
+
+Browser checks with a scripted model, a fake agent supervisor and the installed Google Chrome (no model,
+no MCP, no network):
+
+    .venv/bin/python -B tests/ui_fake_server.py --data-dir /tmp/lcp-ui --port 8799   # in a second terminal
+    cd web
+    node e2e/ui-check.mjs http://127.0.0.1:8799 /tmp/lcp-shots /tmp/lcp-ui              # 42/42 (see note)
+    node e2e/view-code-check.mjs http://127.0.0.1:8799 /tmp/lcp-shots /tmp/lcp-ui ..    # 12/12
+    node e2e/explain-code-check.mjs http://127.0.0.1:8799 /tmp/lcp-shots /tmp/lcp-ui    # 15/15
+    node e2e/agent-check.mjs ../.venv/bin/python /tmp/lcp-agent-ui /tmp/lcp-agent-shots # 70/70 (starts its own server)
+
+On 2026-11-26, each of the first three checks ran against a fresh fake-server data directory.
+A copy containing only the files published in this repository passed the same 264 unit tests and
+browser checks. Its `npm run build` produced the same asset files as the development build.
+
+Known intermittent failure: `ui-check.mjs` sometimes reports 41/42, failing "focus returns to + button".
+The check reads the focus immediately after Escape closes the menu, without waiting for it. It failed in
+6 of 15 repeated runs on 2026-11-26, including 2 of 5 on the unchanged published commit `d2b5bdb`, so it
+predates AI Agent mode. A rerun passes. The test has not been changed.
 
 ## Local web chat (V1)
 
@@ -101,8 +172,100 @@ Launch (Ollama must be running), then open http://127.0.0.1:8765
   Streamlit chats lived only in browser memory and cannot be recovered.
 - The server listens on 127.0.0.1 only, accepts only localhost Host headers, refuses
   cross-site writes, and has no file, shell or editing endpoints. Answers are not streamed.
+- AI Agent (the `+` menu): see [AI Agent mode](#ai-agent-mode) below.
 - Development: run the server, then `cd web && npm run dev` (http://127.0.0.1:5173, proxies `/api`).
-- Interface checks with a scripted model (uses the installed Google Chrome):
+- Interface checks with a scripted model: see [Verify](#verify).
 
-      .venv/bin/python -B tests/ui_fake_server.py --data-dir /tmp/lcp-ui --port 8799
-      cd web && node e2e/ui-check.mjs http://127.0.0.1:8799 /tmp/lcp-shots /tmp/lcp-ui
+## AI Agent mode
+
+Choose **AI Agent** in the `+` menu. LocalCodePilot starts the supervised LangGraph agent from
+`~/MCP-Toolbox/langchain-harness-lab` as a child process, with a fixed argument list, no shell and a
+minimal environment. The agent runs in the harness's own Python environment; nothing from the harness
+is imported into this server. How the parts fit together is described in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+**What it can do.** The agent answers directly, or it proposes **one** of these, shown as an inline
+approval card:
+
+- a read-only SamToolkit file check (`inspect_python` / `inspect_csv`, only inside
+  `sam-toolkit-mcp/examples`), or
+- a Wikipedia search.
+
+It cannot read this repository, write files or run code.
+
+**Approval.**
+
+- Nothing runs until you type the card's code and approve. Deny, Cancel or the 240-second expiry run
+  nothing.
+- The harness supervisor keeps the final approval authority. `server/agent_bridge.py` relays one decision
+  line over an inherited pipe, which the agent never receives.
+- Every state-changing agent request needs four things: the page's own Origin, the `X-LCP-Agent` header,
+  the session cookie that started the run, and a one-time token. The token is kept in memory only.
+
+**What you see.**
+
+- Every answer is labelled: direct answer, clarification, SamToolkit result, Wikipedia evidence, denied
+  or stopped.
+- Each answer carries a trace that separates supervisor-verified steps from agent-reported ones, and
+  marks who wrote the final text.
+- When nothing ran, the harness gives the reason in a fixed sentence: unsupported type, outside the
+  workspace, one file per request, or missing name.
+- Under Qwen's own replies, a note says there is no web search or live data.
+- All agent, file and Wikipedia text is shown as plain text and is not fact-checked.
+- Agent answers and their traces are saved in the local chat history, like other answers.
+
+**Resource and permission guards.**
+
+- One agent run at a time, never alongside another local model answer.
+- A run will not start below 12 GiB free disk (you get a warning below 15 GiB) or at critical memory
+  pressure. The agent itself stops before any model call below 8 GiB.
+- The harness, the interpreter it runs on, and every directory above them must be writable only by you
+  and root. Write access for the admin/wheel groups on root-owned system paths is accepted only while
+  those groups contain no other account. The python.org interpreter the harness requires is installed
+  root-owned and writable by the admin group. On a Mac with more than one admin account, the agent
+  therefore refuses to start.
+
+**Evidence.**
+
+- The interface behaviour is covered by `web/e2e/agent-check.mjs` (70/70 on 2026-11-26, using
+  `tests/fake_supervisor.py` instead of the real agent).
+- The agent's decision quality on a 48-case held-out set (Phase 6D, no tool executed) is reported in the
+  [harness README](https://github.com/yige-fei/langchain-harness-lab#evaluation-evidence-phase-6d).
+- A full run with the real model was not repeated for this release.
+
+## Security notes
+
+- The server listens on 127.0.0.1 only. It checks Host headers against DNS rebinding and refuses
+  cross-site writes.
+- There are no file, shell or editing endpoints. The source-reading routes take stored IDs, never a path
+  from the browser.
+- No secrets are needed or stored.
+- Chat history lives outside the repository, at `~/Library/Application Support/LocalCodePilot/`. The
+  file has mode 600 and the directory 700. The store refuses a database path inside the repository.
+- Model output is unverified text. Citation and location checks confirm *where* code is, not that an
+  explanation is correct.
+- The agent's supervisor runs unsandboxed as you. Its model process and search worker run in macOS
+  sandboxes. The harness keeps run logs (your requests, model output, approval codes) in its own
+  `results/` directory. They are never published, but they are not encrypted.
+
+## Limitations
+
+- **Hardcoded paths.** The clone locations under
+  [Required layout](#required-layout-and-requirements-this-release) are required. A clone anywhere else
+  breaks Search codebase, Debug traceback and Explain (`FileNotFoundError`), as well as AI Agent mode.
+- **Fresh install not verified.** No clean-machine install (`git clone`, `pip`, `npm ci`) has been
+  tested. The evidence above comes from the development machine, plus a copy containing only the
+  published files.
+- **One machine, one small model.** The results describe Qwen2.5-Coder 3B on one Apple Silicon Mac.
+  Answers can be wrong.
+- macOS only.
+
+## Licences
+
+- **This repository's source code** is released under the [MIT Licence](LICENSE).
+- **The model is not part of this repository.** Qwen2.5-Coder-3B-Instruct is distributed by its authors
+  under the **Qwen RESEARCH LICENSE AGREEMENT**, not under MIT. You download it yourself through Ollama
+  and must follow its own terms. This repository contains no model weights, and its MIT licence does not
+  change the model's terms.
+- npm and Python dependencies are installed from their registries under their own licences. None are
+  copied into this repository.
