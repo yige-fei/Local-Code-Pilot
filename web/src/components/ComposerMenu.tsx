@@ -1,9 +1,9 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import type { FunctionId, Status } from "../types";
 import { FUNCTIONS } from "../lib/functions";
-import { BranchIcon, BugIcon, ChatIcon, CheckIcon, PlusIcon, SearchIcon } from "./Icons";
+import { AgentIcon, BranchIcon, BugIcon, ChatIcon, CheckIcon, PlusIcon, SearchIcon } from "./Icons";
 
-export const FUNCTION_ICONS = { general: ChatIcon, search: SearchIcon, investigate: BranchIcon, debug: BugIcon };
+export const FUNCTION_ICONS = { general: ChatIcon, search: SearchIcon, investigate: BranchIcon, debug: BugIcon, agent: AgentIcon };
 
 const itemClass =
   "group relative flex cursor-default select-none items-start gap-3 rounded-lg py-2 pl-3 pr-8 text-sm outline-none " +
@@ -72,8 +72,10 @@ export function ComposerMenu({ fn, model, status, onFunction, onModel, disabled 
                 <CheckIcon size={16} className="text-accent" />
               </p>
               <p className="mt-0.5 text-xs leading-4 text-fg-muted">
-                Coding functions always use this model; their prompts and checks were validated with it.
-                Model choice applies to General chat.
+                {fn === "agent"
+                  ? "The AI Agent always uses this model; its prompts, validator and approvals were tested with it."
+                  : "Coding functions always use this model; their prompts and checks were validated with it."}
+                {" "}Model choice applies to General chat.
               </p>
             </div>
           )}

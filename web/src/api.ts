@@ -1,4 +1,5 @@
-import type { Conversation, ConversationDetail, FunctionId, LocationSource, SelectionKind, Status, TurnResult } from "./types";
+import type { AgentRunView, AgentStatus, Conversation, ConversationDetail, FunctionId, LocationSource, SelectionKind, Status,
+  TurnResult } from "./types";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -11,7 +12,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(path, {
       ...init,
-      headers: init?.body ? { "Content-Type": "application/json" } : undefined,
+      headers: init?.body ? { "Content-Type": "application/json", ...(init.headers as Record<string, string>) } : undefined,
     });
   } catch {
     throw new ApiError("Cannot reach the LocalCodePilot server. Is it still running?", 0);
@@ -25,6 +26,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const json = (body: unknown) => JSON.stringify(body);
+// AI Agent writes carry this header: it forces a CORS preflight, which any other origin fails.
+const AGENT = { "X-LCP-Agent": "1" };
 
 export const api = {
   status: (refresh = false) => request<Status>(`/api/status${refresh ? "?refresh=1" : ""}`),
@@ -42,6 +45,18 @@ export const api = {
     request<TurnResult>(`/api/conversations/${id}/messages/${messageId}/${kind}/${n}/explain`, {
       method: "POST", body: json({}),
     }),
+  // AI Agent (server/agent_bridge.py). The one-time token is only ever sent back with a decision.
+  agentStatus: (probe = true, refresh = false) =>
+    request<AgentStatus>(`/api/agent/status?probe=${probe ? 1 : 0}${refresh ? "&refresh=1" : ""}`),
+  agentStart: (conversationId: string, content: string) =>
+    request<{ run: AgentRunView; token: string }>("/api/agent/runs", {
+      method: "POST", headers: AGENT, body: json({ conversation_id: conversationId, content }),
+    }),
+  agentRun: (runId: string) => request<AgentRunView>(`/api/agent/runs/${runId}`),
+  agentDecide: (runId: string, body: { decision: "approve" | "deny"; token: string; digest: string; approval_code: string }) =>
+    request<AgentRunView>(`/api/agent/runs/${runId}/decision`, { method: "POST", headers: AGENT, body: json(body) }),
+  agentCancel: (runId: string) =>
+    request<AgentRunView>(`/api/agent/runs/${runId}/cancel`, { method: "POST", headers: AGENT, body: json({}) }),
   send: (id: string, content: string, fn: FunctionId, model?: string) =>
     request<TurnResult>(`/api/conversations/${id}/messages`, {
       method: "POST",

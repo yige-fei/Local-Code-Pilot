@@ -8,7 +8,8 @@ export interface FunctionInfo {
   placeholder: string;
 }
 
-/** The four backend functions (server/api.py maps each to tools/chat_service.py). */
+/** The backend functions (server/api.py maps the first four to tools/chat_service.py; AI Agent goes to
+ *  server/agent_bridge.py and the supervised agent harness). */
 export const FUNCTIONS: FunctionInfo[] = [
   {
     id: "general",
@@ -37,6 +38,13 @@ export const FUNCTIONS: FunctionInfo[] = [
     short: "Debug",
     description: "Paste a Python traceback. Facts are checked by Python; nothing is run.",
     placeholder: "Paste a Python traceback, optionally with a question first",
+  },
+  {
+    id: "agent",
+    label: "AI Agent",
+    short: "Agent",
+    description: "Supervised local agent: answers, or proposes one SamToolkit file check or Wikipedia search for you to approve.",
+    placeholder: "Ask a question, name a .py or .csv file in the workspace, or say “Search Wikipedia for …”",
   },
 ];
 

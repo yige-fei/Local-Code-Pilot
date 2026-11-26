@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "./api";
-import type { Conversation, ExplainHandler, FunctionId, Message, SelectionKind, Status } from "./types";
+import type { AgentRunView, AgentStatus, Conversation, ExplainHandler, FunctionId, Message, SelectionKind, Status } from "./types";
 import { functionInfo } from "./lib/functions";
 import { usePersistentState } from "./lib/usePersistentState";
+import { AgentPanel } from "./components/AgentPanel";
+import { AgentProgress, ApprovalCard } from "./components/ApprovalCard";
 import { Composer } from "./components/Composer";
 import { ConfirmDelete } from "./components/ConfirmDialog";
 import { AlertIcon, ComposeIcon, LogoMark, MenuIcon, RetryIcon, SidebarIcon } from "./components/Icons";
@@ -15,6 +17,24 @@ interface Failure { message: string; content: string; fn: FunctionId; model: str
 const TRACEBACK_CUE = /Traceback \(most recent call last\):|^\s*File "[^"\n]+", line \d+/m;
 const idFromHash = () => /^#\/c\/([0-9a-f]{32})$/.exec(window.location.hash)?.[1] ?? null;
 const NEW = "new";
+const TOKEN_KEY = (runId: string) => `lcp.agentToken.${runId}`;
+
+/** One-time approval tokens: kept in memory and in this tab's sessionStorage (so a reload of the same tab can
+ *  still decide); never in localStorage, the server's database or the URL. */
+const tokenStore = {
+  get(runId: string, memory: Map<string, string>) {
+    if (memory.has(runId)) return memory.get(runId);
+    try { return window.sessionStorage.getItem(TOKEN_KEY(runId)) ?? undefined; } catch { return undefined; }
+  },
+  set(runId: string, token: string, memory: Map<string, string>) {
+    memory.set(runId, token);
+    try { window.sessionStorage.setItem(TOKEN_KEY(runId), token); } catch { /* storage unavailable */ }
+  },
+  drop(runId: string, memory: Map<string, string>) {
+    memory.delete(runId);
+    try { window.sessionStorage.removeItem(TOKEN_KEY(runId)); } catch { /* storage unavailable */ }
+  },
+};
 
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -33,12 +53,16 @@ export default function App() {
   const [toDelete, setToDelete] = useState<Conversation | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const [agentStatus, setAgentStatus] = useState<AgentStatus | null>(null);
+  const [agentChecking, setAgentChecking] = useState(false);
+  const [agentRuns, setAgentRuns] = useState<Record<string, AgentRunView>>({});  // by conversation id
+  const tokens = useRef(new Map<string, string>());
 
   // ---------- server state
   const refreshStatus = useCallback(async (refresh = false) => {
     try { setStatus(await api.status(refresh)); }
     catch (e) {
-      setStatus((s) => ({ ...(s ?? { models: [], default_model: "", coding_model: "", coding_model_label: "", limits: { general: 4000, search: 500, investigate: 500, debug: 12000 }, storage: "" }),
+      setStatus((s) => ({ ...(s ?? { models: [], default_model: "", coding_model: "", coding_model_label: "", limits: { general: 4000, search: 500, investigate: 500, debug: 12000, agent: 4000 }, storage: "" }),
         ollama: { ok: false, detail: e instanceof ApiError ? e.message : "Cannot reach the server." } }));
     }
   }, []);
@@ -52,6 +76,85 @@ export default function App() {
   useEffect(() => {
     api.conversations().then(setConversations).catch((e) => setNotice(e.message)).finally(() => setListLoading(false));
   }, []);
+
+  // ---------- AI Agent
+  const trackRun = useCallback((run: AgentRunView) => {
+    setAgentRuns((r) => ({ ...r, [run.conversation_id]: run }));
+    setPending((p) => (p[run.conversation_id] ? p : {
+      ...p, [run.conversation_id]: { content: run.request, fn: "agent", model: "", startedAt: Date.now() - run.elapsed_s * 1000 },
+    }));
+  }, []);
+
+  const refreshAgentStatus = useCallback(async (probe: boolean, refresh = false) => {
+    if (probe) setAgentChecking(true);
+    try {
+      const next = await api.agentStatus(probe, refresh);
+      setAgentStatus((old) => (probe || !old ? next : { ...next, harness: old.harness }));
+      if (next.active_run) trackRun(next.active_run);  // e.g. after a browser refresh
+    } catch { /* the status pill already reports an unreachable server */ }
+    finally { if (probe) setAgentChecking(false); }
+  }, [trackRun]);
+
+  useEffect(() => { refreshAgentStatus(false); }, [refreshAgentStatus]);  // recover a run in progress
+  useEffect(() => { if (fn === "agent") refreshAgentStatus(true); }, [fn, refreshAgentStatus]);
+
+  const finishRun = useCallback((cid: string, runId: string, note?: string) => {
+    tokenStore.drop(runId, tokens.current);
+    setAgentRuns(({ [cid]: _, ...rest }) => rest);
+    setPending(({ [cid]: _, ...rest }) => rest);
+    api.get(cid).then((c) => setMessages((m) => ({ ...m, [cid]: c.messages }))).catch(() => undefined);
+    api.conversations().then(setConversations).catch(() => undefined);
+    if (note) setNotice(note);
+    refreshAgentStatus(false);
+  }, [refreshAgentStatus]);
+
+  const agentRunsRef = useRef(agentRuns);
+  agentRunsRef.current = agentRuns;
+  const activeRunIds = Object.values(agentRuns).filter((r) => !r.finished).map((r) => r.run_id).join(",");
+  useEffect(() => {  // poll the runs in progress (one at a time in practice)
+    if (!activeRunIds) return;
+    const timer = window.setInterval(() => {
+      for (const run of Object.values(agentRunsRef.current)) {
+        if (run.finished) continue;
+        api.agentRun(run.run_id).then((next) => {
+          if (next.finished) finishRun(next.conversation_id, next.run_id);
+          else setAgentRuns((r) => ({ ...r, [next.conversation_id]: next }));
+        }).catch((e) => {
+          if (e instanceof ApiError && e.status === 404) {
+            finishRun(run.conversation_id, run.run_id, "That AI Agent request is no longer active (the server may have restarted). Nothing more will run.");
+          }
+        });
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeRunIds, finishRun]);
+
+  const startAgent = async (cid: string, content: string) => {
+    setPending((p) => ({ ...p, [cid]: { content, fn: "agent", model: "", startedAt: Date.now() } }));
+    try {
+      const { run, token } = await api.agentStart(cid, content);
+      tokenStore.set(run.run_id, token, tokens.current);
+      setAgentRuns((r) => ({ ...r, [cid]: run }));
+      api.get(cid).then((c) => setMessages((m) => ({ ...m, [cid]: c.messages }))).catch(() => undefined);
+    } catch (e) {
+      setPending(({ [cid]: _, ...rest }) => rest);
+      const message = e instanceof Error ? e.message : "The request failed.";
+      setFailures((f) => ({ ...f, [cid]: { message, content, fn: "agent", model: "" } }));
+      api.get(cid).then((c) => setMessages((m) => ({ ...m, [cid]: c.messages }))).catch(() => undefined);
+    }
+  };
+
+  const decideRun = async (run: AgentRunView, decision: "approve" | "deny", code: string) => {
+    const token = tokenStore.get(run.run_id, tokens.current);
+    if (!token || !run.card) throw new Error("This request cannot be decided from this tab.");
+    const next = await api.agentDecide(run.run_id, { decision, token, digest: run.card.digest, approval_code: code });
+    tokenStore.drop(run.run_id, tokens.current);  // one decision per request
+    setAgentRuns((r) => ({ ...r, [next.conversation_id]: next }));
+  };
+  const cancelRun = async (run: AgentRunView) => {
+    const next = await api.agentCancel(run.run_id);
+    setAgentRuns((r) => ({ ...r, [next.conversation_id]: next }));
+  };
 
   useEffect(() => {
     const onHash = () => setActiveId(idFromHash());
@@ -109,6 +212,7 @@ export default function App() {
     }
     const cid = id;
     setFailures(({ [cid]: _, ...rest }) => rest);
+    if (sendFn === "agent") return startAgent(cid, content);
     setPending((p) => ({ ...p, [cid]: { content, fn: sendFn, model, startedAt: Date.now() } }));
     try {
       const result = await api.send(cid, content, sendFn, model);
@@ -176,6 +280,7 @@ export default function App() {
   const current = activeId ? messages[activeId] : [];
   const currentPending = activeId ? pending[activeId] : undefined;
   const failure = activeId ? failures[activeId] : undefined;
+  const currentRun = activeId ? agentRuns[activeId] : undefined;
   const lastCount = current?.length ?? 0;
 
   useEffect(() => {  // keep the newest message in view
@@ -283,6 +388,8 @@ export default function App() {
               </p>
               {composer}
               <p className="mt-3 text-center text-xs text-fg-subtle">{functionInfo(fn).description}</p>
+              {fn === "agent" && <AgentPanel status={agentStatus} refreshing={agentChecking}
+                onRefresh={() => refreshAgentStatus(true, true)} />}
             </div>
           </div>
         ) : (
@@ -295,9 +402,22 @@ export default function App() {
                   <MessageItem key={m.id} message={m} models={models} conversationId={activeId ?? undefined}
                     onExplain={onExplain} busy={!!currentPending}
                     onRetry={m === lastAssistantError && lastUser && !currentPending && !lastUser.report?.explain_request
+                      && lastUser.function !== "agent"
                       ? () => send(lastUser.content, lastUser.function, m.model ?? effectiveModel, true) : undefined} />
                 ))}
-                {currentPending && (
+                {currentPending?.fn === "agent" && currentRun && (
+                  currentRun.state === "awaiting_approval" && currentRun.card ? (
+                    <ApprovalCard key={currentRun.card.digest} run={currentRun}
+                      canDecide={!!tokenStore.get(currentRun.run_id, tokens.current)}
+                      onDecide={(d, code) => decideRun(currentRun, d, code)} onCancel={() => cancelRun(currentRun)} />
+                  ) : (
+                    <AgentProgress run={currentRun} startedAt={currentPending.startedAt} onCancel={() => cancelRun(currentRun)} />
+                  )
+                )}
+                {currentPending?.fn === "agent" && !currentRun && (
+                  <Thinking startedAt={currentPending.startedAt} label="Starting the supervised agent" />
+                )}
+                {currentPending && currentPending.fn !== "agent" && (
                   <>
                     <div className="flex justify-end">
                       <div className="max-w-[85%] rounded-2xl bg-muted px-4 py-2.5 opacity-70">
@@ -327,9 +447,12 @@ export default function App() {
             </div>
             <div className="shrink-0 px-3 pb-3 pt-1 sm:px-6 sm:pb-4">
               <div className="mx-auto w-full max-w-3xl">
-                {composer}
+                {fn === "agent" && <AgentPanel status={agentStatus} refreshing={agentChecking}
+                  onRefresh={() => refreshAgentStatus(true, true)} />}
+                <div className={fn === "agent" ? "mt-2" : ""}>{composer}</div>
                 <p className="mt-2 text-center text-[11px] text-fg-subtle">
-                  Local answers can be wrong. Nothing is run or edited.
+                  {fn === "agent" ? "Local answers can be wrong. The agent runs a tool only after you approve it; nothing is edited."
+                    : "Local answers can be wrong. Nothing is run or edited."}
                 </p>
               </div>
             </div>

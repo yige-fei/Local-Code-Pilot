@@ -68,3 +68,9 @@ export function LogoMark({ size = 24 }: { size?: number }) {
     </svg>
   );
 }
+export const AgentIcon = (p: IconProps) => (
+  <Icon {...p}><rect x="5" y="8" width="14" height="11" rx="3" /><path d="M12 4v4M9.5 13h.01M14.5 13h.01M2.5 13v2M21.5 13v2" /></Icon>
+);
+export const ShieldIcon = (p: IconProps) => (
+  <Icon {...p}><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z" /><path d="M9 12l2 2 4-4" /></Icon>
+);

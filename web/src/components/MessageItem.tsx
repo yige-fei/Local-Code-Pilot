@@ -3,6 +3,7 @@ import type { ExplainHandler, Message, ModelInfo, Report } from "../types";
 import { functionInfo } from "../lib/functions";
 import { CodeFrame, CopyButton } from "./CodeBlock";
 import { Disclosure, Note, SourcesAndDiagnostics, StatusLine } from "./Diagnostics";
+import { AgentAnswer } from "./AgentAnswer";
 import { AlertIcon, RetryIcon } from "./Icons";
 import { Markdown } from "./Markdown";
 import { ShownExcerpts } from "./ExplainCode";
@@ -93,6 +94,7 @@ function AssistantBody({ message, conversationId, models, onExplain, busy }: {
   message: Message; conversationId?: string; models: ModelInfo[]; onExplain?: ExplainHandler; busy?: boolean;
 }) {
   const report = message.report;
+  if (message.function === "agent") return <AgentAnswer message={message} />;  // plain text, never Markdown
   if (message.error && !report?.facts_text) {
     return (
       <p className="flex gap-2 text-danger" role="alert">
