@@ -106,14 +106,53 @@ def _reply(text):
     return {"message": {"content": text}}
 
 
+FAKE_SUPERVISOR = Path(__file__).resolve().parent / "fake_supervisor.py"
+AGENT_SCENARIOS = [("../", "outside"), ("both ", "two_files"), ("xlsx", "rejected_xlsx"),
+                   ("spreadsheet", "ask"), ("google", "provider"),
+                   ("hostile", "hostile"), ("malformed", "malformed"), ("wikipedia", "card:wiki_search"),
+                   (".csv", "card:inspect_csv"), (".py", "card:inspect_python")]
+
+
+def agent_options(data_dir: Path, approval_timeout: float) -> dict:
+    """AI Agent with tests/fake_supervisor.py: no model, no MCP server, no sandbox, no network. The scenario is
+    chosen from words in the request; LOW_DISK in the data directory simulates a resource refusal."""
+    def launcher(request, control_fd, events_fd):
+        low = request.lower()
+        scenario = next((sc for word, sc in AGENT_SCENARIOS if word in low), "direct")
+        return [sys.executable, "-I", str(FAKE_SUPERVISOR), scenario, "--control-fd", str(control_fd),
+                "--events-fd", str(events_fd), "--", request]
+
+    def resource_check():
+        if (data_dir / "LOW_DISK").exists():
+            return {"ok": False, "detail": "Only 7.2 GiB of disk is free (at least 12 GiB is needed); "
+                                           "the AI Agent will not start."}
+        return {"ok": True, "warning": False, "free_gib": 42.0, "memory_pressure_level": 1, "detail": "42.0 GiB free."}
+
+    status = {"harness": "LangChain + LangGraph agent (Phase 5C), supervised", "sandbox_exec": True,
+              "agent_sandbox": "localhost:11434 only (scripted test server)", "approval": "every tool call needs a "
+              "human decision; at most one per request", "wikipedia": {"available": True, "provider":
+              "Wikipedia (MediaWiki Action API)", "hostname": "en.wikipedia.org", "max_results": 5,
+              "rate_limit": {"readable": True, "searches_last_hour": 0, "max_per_hour": 30}},
+              "agent_probe": {"ok": True, "versions": {"langchain": "test", "langgraph": "test"},
+                              "model": {"ok": True, "model": chat.MODEL},
+                              "mcp": {"ok": True, "server": "SamToolkit (stdio, read-only)",
+                                      "tools": ["inspect_csv", "inspect_python"]},
+                              "samtoolkit_web_search": {"exposed_to_agent": False, "code_lock_closed": True}}}
+    return {"launcher": launcher, "resource_check": resource_check, "check_harness": False,
+            "approval_timeout_s": approval_timeout,
+            "status_command": [sys.executable, "-c", f"print({json.dumps(json.dumps(status))})"]}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", required=True, type=Path)
     parser.add_argument("--port", type=int, default=8799)
+    parser.add_argument("--approval-timeout", type=float, default=240)
     args = parser.parse_args()
     args.data_dir.mkdir(parents=True, exist_ok=True)
     app = api.create_app(storage.ChatStore(args.data_dir / "chats.sqlite3"), Models(args.data_dir),
-                         scripted(args.data_dir), port=args.port)
+                         scripted(args.data_dir), port=args.port,
+                         agent_options=agent_options(args.data_dir, args.approval_timeout))
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning", access_log=False)
 
 

@@ -17,7 +17,16 @@ lines (chat_service.explain_selected; no search, no tools). Requests are bounded
 validated; the server accepts only 127.0.0.1/localhost Host headers (DNS
 rebinding), rejects cross-site writes, and allows CORS only for the listed
 development origins. Chat history goes to the local SQLite store.
+
+AI Agent (server/agent_bridge.py) has its own routes under /api/agent. It starts the supervised LangGraph agent
+of ~/MCP-Toolbox/langchain-harness-lab as a child process; every state-changing agent route requires an allowed
+Origin header (a missing one is refused), the X-LCP-Agent header (forces a CORS preflight that other origins
+fail) and the browser session cookie that started the run; a decision also needs that run's one-time token.
+One agent run at a time, and never alongside another local model answer.
 """
+
+import contextlib
+import secrets
 
 import json
 import re
@@ -40,6 +49,7 @@ from starlette.staticfiles import StaticFiles
 from tools import chat_service as chat
 from tools import structured_agent as agent
 
+from . import agent_bridge
 from .storage import FUNCTIONS, ChatStore, clean_title
 
 CODING_MODEL = agent.MODEL
@@ -52,7 +62,17 @@ LIMITS = {  # characters, matching the limits each backend function enforces
     "search": agent.MAX_QUESTION_CHARS,
     "investigate": agent.MAX_QUESTION_CHARS,
     "debug": chat.MAX_DEBUG_INPUT_CHARS,
+    "agent": agent_bridge.MAX_REQUEST_CHARS,
 }
+TURN_FUNCTIONS = ("general", "search", "investigate", "debug")  # AI Agent uses the /api/agent routes
+AGENT_BUSY = "The AI Agent is running. Wait for it to finish, or cancel it, before asking the local model again."
+AGENT_UNAVAILABLE = [
+    "SamToolkit web_search (Ollama hosted search): locked in SamToolkit and not exposed to the agent",
+    "Writing, editing or deleting files; running commands or code",
+    "General web browsing and search providers other than Wikipedia",
+    "More than one tool call or search per request, and automatic approvals",
+    "Files outside the authorised SamToolkit workspace",
+]
 _ID = re.compile(r"^[0-9a-f]{32}$")
 WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
 
@@ -149,15 +169,37 @@ class Turns:
         self.store, self.models = store, models
         self.invoke = invoke  # None: the real local Ollama client
         self._busy: set[str] = set()
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # also the AI Agent bridge's lock: one lock for both
+        self.agent_active: str | None = None  # run id of the AI Agent run in progress (set by the bridge)
+        self.model_turns = 0  # turns in progress that call a local model
+
+    def _begin(self, conversation_id: str, uses_model: bool) -> None:
+        with self._lock:
+            if conversation_id in self._busy:
+                raise ApiError(409, "This chat is still waiting for an answer.")
+            if uses_model and self.agent_active:
+                raise ApiError(409, AGENT_BUSY)
+            self._busy.add(conversation_id)
+            self.model_turns += uses_model
+
+    def _end(self, conversation_id: str, uses_model: bool) -> None:
+        with self._lock:
+            self._busy.discard(conversation_id)
+            self.model_turns -= uses_model
+
+    @staticmethod
+    def uses_model(content: str, function: str) -> bool:
+        """Source-first Search Codebase answers never call a model; everything else may."""
+        return not (function == "search" and not chat.code_locator.wants_explanation(content))
 
     def _ollama(self) -> Invoke:
         return self.invoke or agent.local_ollama_invoke
 
     def validate(self, body: dict[str, Any]) -> tuple[str, str, str]:
         content, function, model = body.get("content"), body.get("function"), body.get("model")
-        if function not in FUNCTIONS:
-            raise ApiError(422, "Unknown function.")
+        if function not in TURN_FUNCTIONS:
+            raise ApiError(422, "Unknown function." if function not in FUNCTIONS
+                           else "AI Agent requests use the agent routes.")
         if type(content) is not str or not content.strip():
             raise ApiError(422, "Message is empty.")
         if len(content) > LIMITS[function] or "\x00" in content:
@@ -181,15 +223,12 @@ class Turns:
         return content, function, model
 
     def run(self, conversation_id: str, content: str, function: str, model: str) -> dict[str, Any]:
-        with self._lock:
-            if conversation_id in self._busy:
-                raise ApiError(409, "This chat is still waiting for an answer.")
-            self._busy.add(conversation_id)
+        uses_model = self.uses_model(content, function)
+        self._begin(conversation_id, uses_model)
         try:
             return self._run(conversation_id, content, function, model)
         finally:
-            with self._lock:
-                self._busy.discard(conversation_id)
+            self._end(conversation_id, uses_model)
 
     def _run(self, conversation_id: str, content: str, function: str, model: str) -> dict[str, Any]:
         conversation = self.store.get(conversation_id)
@@ -217,10 +256,7 @@ class Turns:
         """Explain Selected Code: the selection comes from the stored answer (ids only), is re-read
         and re-checked, then explained by one model call. A changed or unreadable source is refused
         (409) before anything is stored or any model is asked."""
-        with self._lock:
-            if conversation_id in self._busy:
-                raise ApiError(409, "This chat is still waiting for an answer.")
-            self._busy.add(conversation_id)
+        self._begin(conversation_id, True)
         try:
             entry = stored_selection(self.store, conversation_id, message_id, kind, n)
             started = time.monotonic()
@@ -244,8 +280,7 @@ class Turns:
                 elapsed_ms=int((time.monotonic() - started) * 1000), report=_report_for_storage(report))
             return {"user": user, "assistant": assistant, "conversation": self.store.summary(conversation_id)}
         finally:
-            with self._lock:
-                self._busy.discard(conversation_id)
+            self._end(conversation_id, True)
 
     def _answer(self, history: list[dict[str, Any]], content: str, function: str,
                 model: str) -> dict[str, Any]:
@@ -335,12 +370,83 @@ async def _json_body(request: HTTPRequest) -> dict[str, Any]:
 
 def create_app(store: ChatStore | None = None, models: Any = None, invoke: Invoke | None = None,
                port: int = DEFAULT_PORT, static_dir: Path | None = WEB_DIST,
-               extra_origins: tuple[str, ...] = ()) -> Starlette:
+               extra_origins: tuple[str, ...] = (), agent_options: dict[str, Any] | None = None) -> Starlette:
     store = store or ChatStore()
     models = models or OllamaModels()
     turns = Turns(store, models, invoke)
+    bridge = agent_bridge.AgentBridge(store, turns, **(agent_options or {}))
     same_origin = (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
     allowed_origins = set(same_origin + DEV_ORIGINS + tuple(extra_origins))
+
+    def agent_write_guard(request: HTTPRequest) -> None:
+        """State-changing agent routes: a browser request from this interface only. Unlike the other routes,
+        a MISSING Origin is refused too, and the custom header makes any other origin fail CORS preflight."""
+        if (request.headers.get("origin") not in allowed_origins
+                or request.headers.get("sec-fetch-site") not in (None, "same-origin")
+                or request.headers.get("x-lcp-agent") != "1"):
+            raise ApiError(403, "Cross-site or non-browser agent request refused.")
+
+    def agent_session(request: HTTPRequest) -> str | None:
+        sid = request.cookies.get(agent_bridge.COOKIE)
+        return sid if type(sid) is str and 20 <= len(sid) <= 100 else None
+
+    def bridged(fn, *args):
+        try:
+            return fn(*args)
+        except agent_bridge.BridgeError as exc:
+            raise ApiError(exc.status, exc.message) from None
+
+    async def agent_status(request: HTTPRequest) -> Response:
+        refresh = request.query_params.get("refresh") == "1"
+        # probe=0: cheap check (active run, resources) without starting the sandboxed capability probe
+        harness = (None if request.query_params.get("probe") == "0"
+                   else await run_in_threadpool(bridge.harness_status, refresh))
+        snap = await run_in_threadpool(models.snapshot, refresh)
+        installed = any(m.get("name") == agent_bridge.AGENT_MODEL for m in snap.get("models", []))
+        return JSONResponse({
+            "ollama": {"ok": snap["ok"], "detail": snap["detail"]},
+            "model": {"name": agent_bridge.AGENT_MODEL, "label": model_label(agent_bridge.AGENT_MODEL),
+                      "installed": installed},
+            "harness": harness, "resources": await run_in_threadpool(agent_bridge.resources),
+            "workspace": agent_bridge.WORKSPACE_LABEL, "unavailable": AGENT_UNAVAILABLE,
+            "limits": {"request_chars": agent_bridge.MAX_REQUEST_CHARS,
+                       "approval_timeout_s": int(bridge.approval_timeout_s),
+                       "run_timeout_s": agent_bridge.RUN_TIMEOUT_S},
+            "busy": bool(turns.agent_active), "active_run": bridge.active_for(agent_session(request)),
+        })
+
+    async def agent_start(request: HTTPRequest) -> Response:
+        agent_write_guard(request)
+        body = await _json_body(request)
+        cid = body.get("conversation_id")
+        if type(cid) is not str or not _ID.match(cid):
+            raise ApiError(404, "Chat not found.")
+        session = agent_session(request) or secrets.token_urlsafe(32)
+        run, token = await run_in_threadpool(bridged, bridge.start, cid, session, body.get("content"))
+        response = JSONResponse({"run": run.view(), "token": token}, status_code=201)
+        response.set_cookie(agent_bridge.COOKIE, session, path="/api/agent", httponly=True, samesite="strict")
+        return response
+
+    def run_id(request: HTTPRequest) -> str:
+        rid = request.path_params["rid"]
+        if not _ID.match(rid):
+            raise ApiError(404, "This agent run is not available.")
+        return rid
+
+    async def agent_run(request: HTTPRequest) -> Response:
+        return JSONResponse(bridged(bridge.get, run_id(request), agent_session(request)))
+
+    async def agent_decision(request: HTTPRequest) -> Response:
+        agent_write_guard(request)
+        body = await _json_body(request)
+        return JSONResponse(await run_in_threadpool(bridged, bridge.decide, run_id(request),
+                                                    agent_session(request), body))
+
+    async def agent_cancel(request: HTTPRequest) -> Response:
+        agent_write_guard(request)
+        await _json_body(request)
+        return JSONResponse(await run_in_threadpool(bridged, bridge.cancel, run_id(request),
+                                                    agent_session(request)))
 
     async def status(request: HTTPRequest) -> Response:
         snap = await run_in_threadpool(models.snapshot, request.query_params.get("refresh") == "1")
@@ -429,6 +535,11 @@ def create_app(store: ChatStore | None = None, models: Any = None, invoke: Invok
         Route("/api/conversations/{cid}/messages/{mid:int}/locations/{n:int}", view_location, methods=["GET"]),
         Route("/api/conversations/{cid}/messages/{mid:int}/{kind}/{n:int}/explain", explain_selection,
               methods=["POST"]),
+        Route("/api/agent/status", agent_status, methods=["GET"]),
+        Route("/api/agent/runs", agent_start, methods=["POST"]),
+        Route("/api/agent/runs/{rid}", agent_run, methods=["GET"]),
+        Route("/api/agent/runs/{rid}/decision", agent_decision, methods=["POST"]),
+        Route("/api/agent/runs/{rid}/cancel", agent_cancel, methods=["POST"]),
     ]
     if static_dir is not None and (static_dir / "index.html").is_file():
         routes.append(Mount("/", StaticFiles(directory=static_dir, html=True)))
@@ -439,7 +550,13 @@ def create_app(store: ChatStore | None = None, models: Any = None, invoke: Invok
                                 "or use the Vite dev server.</p>")
         routes.append(Route("/", placeholder, methods=["GET"]))
 
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        yield
+        await run_in_threadpool(bridge.shutdown)  # deny pending approvals, stop every agent process tree
+
     app = Starlette(
+        lifespan=lifespan,
         routes=routes,
         exception_handlers={ApiError: api_error, 404: not_found},
         middleware=[
@@ -450,7 +567,7 @@ def create_app(store: ChatStore | None = None, models: Any = None, invoke: Invok
             Middleware(_Guard, allowed_origins=allowed_origins),
         ],
     )
-    app.state.store, app.state.turns = store, turns
+    app.state.store, app.state.turns, app.state.agent = store, turns, bridge
     return app
 
 

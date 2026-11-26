@@ -17,7 +17,7 @@ Schema (PRAGMA user_version = 1):
              conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
              role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
              content TEXT NOT NULL,           -- the user's text, or the model's answer
-             function TEXT NOT NULL,          -- general | search | investigate | debug
+             function TEXT NOT NULL,          -- general | search | investigate | debug | agent
              model TEXT,                      -- model that answered (assistant rows)
              status TEXT,                     -- backend status code, e.g. LOCAL_OLLAMA_ERROR
              level TEXT,                      -- success | info | warning | error
@@ -40,7 +40,7 @@ from typing import Any
 SCHEMA_VERSION = 1
 MAX_TITLE_CHARS = 120
 MAX_REPORT_BYTES = 256 * 1024
-FUNCTIONS = ("general", "search", "investigate", "debug")
+FUNCTIONS = ("general", "search", "investigate", "debug", "agent")
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 
 _SCHEMA = """
@@ -222,7 +222,14 @@ def _encode_report(report: dict[str, Any] | None) -> str | None:
     if len(text.encode("utf-8")) <= MAX_REPORT_BYTES:
         return text
     slim = {k: report.get(k) for k in ("status", "level", "summary", "detail", "citations",
-                                       "notes", "debug", "investigation") if k in report}
+                                       "notes", "debug", "investigation", "agent_request") if k in report}
+    if type(report.get("agent_run")) is dict:  # keep the trace's structure; drop bulky tool output first
+        run = dict(report["agent_run"])
+        reported = dict(run.get("reported") or {})
+        if type(reported.get("tool_result")) is dict:
+            reported["tool_result"] = {**reported["tool_result"], "structured": {"omitted": "too large"}}
+        run["reported"] = reported or None
+        slim["agent_run"] = run
     slim["truncated_report"] = True
     text = json.dumps(slim, default=str, ensure_ascii=False)
     if len(text.encode("utf-8")) > MAX_REPORT_BYTES:
