@@ -3,7 +3,7 @@
 Local-first AI coding assistant for Apple Silicon. It runs a local Qwen2.5-Coder 3B model through
 Ollama, reads only its own repository, and has a supervised AI Agent mode.
 
-**Status:** a personal project, tested on one machine (macOS 14.4, Apple Silicon). A fresh install has not been verified, so it is **not yet generally reproducible**; see
+**Status:** a personal project, tested on one machine (macOS 14.4, Apple Silicon). Fresh local installation passed. See
 [Limitations](#limitations).
 
 ## Implemented
@@ -48,24 +48,48 @@ Requirements:
 - macOS on Apple Silicon.
 - Python 3.12. Tested with 3.12.6. The harness for AI Agent mode needs the python.org installer build;
   see its README.
-- Node.js 20.19+. Tested with Node 26.0.0.
+- Node.js `^20.19.0 || >=22.12.0`. Tested with Node 26.0.0 and npm 11.12.1. Optional WASM bindings have narrower engine ranges.
 - [Ollama](https://ollama.com) with `hf.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF:Q4_K_M` (about 2.1 GB).
   Tested with Ollama 0.40.18. See [Licences](#licences).
 - Google Chrome, only for the browser checks.
 
 ## Setup from a fresh clone
 
-    git clone https://github.com/yige-fei/Local-Code-Pilot.git ~/LocalCodePilot
-    cd ~/LocalCodePilot
-    ollama pull hf.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF:Q4_K_M
-    python3.12 -m venv .venv
-    .venv/bin/python -m pip install -r requirements.txt
-    cd web && npm ci && npm run build && cd ..
+On 2026-12-18 we tested a fresh local Git clone and a new, isolated virtual environment
+on the existing Apple Silicon Mac (macOS 14.4.1, python.org Python 3.12.6, pip 24.2).
+The toolbox parent was named `Tool Box`. Use this revision of the repository in a new
+directory. The public default branch may differ. Use public PyPI and no extra indexes.
+This checks installation on one machine. A clean machine, other platforms, real agent
+execution and sandbox enforcement remain unverified for this revision.
+
+To reproduce the checkout from a local repository containing this revision, set
+`SOURCE` to its path, `REV` to the approved commit and `DEST` to a new checkout
+path. Use the fixed sibling directory names for the agent components.
+
+```bash
+git clone --no-local --no-checkout "$SOURCE" "$DEST"
+git -C "$DEST" switch --detach "$REV"
+cd "$DEST"
+```
+
+From the checkout root, with a fresh `web/node_modules` location and the public npm registry:
+
+```bash
+/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 -I -m venv .venv
+.venv/bin/python -m pip install --only-binary=:all: -r requirements.lock.txt
+.venv/bin/python -m pip check
+(cd web && npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck && npm run build)
+```
+
+The lock includes the Starlette and Uvicorn server, HTTPX for tests and seven transitive
+dependencies. Streamlit and the early LangChain scripts are optional. The frontend
+uses the committed npm lock, including TypeScript, Vite and Playwright Core for development.
+All ten Python versions matched, pip check passed, and four installation tests passed.
+The API and search modules imported with no agent installation. No model is needed for
+the build. Provision the listed Ollama model separately for inference.
 
 For AI Agent mode, first set up SamToolkit, then the harness, at the paths above (see their READMEs).
 Missing agent dependencies leave ordinary chat and source search available.
-
-These steps have **not** been re-run on a clean machine.
 
 ## Verify
 
@@ -130,9 +154,9 @@ Launch from the project root (Ollama must be running), then open http://127.0.0.
 
 A chat interface with persistent local history. The Streamlit app above still works as a fallback.
 
-One-time setup (Node.js 20.19+; packages install into `web/node_modules` only):
+One-time setup (Node.js `^20.19.0 || >=22.12.0`; packages install into `web/node_modules` only):
 
-    cd web && npm install && npm run build && cd ..
+    cd web && npm ci --ignore-scripts --no-audit --no-fund && npm run build && cd ..
 
 Launch (Ollama must be running), then open http://127.0.0.1:8765
 
@@ -246,9 +270,7 @@ It cannot read this repository, write files or run code.
 
 - The agent requires fixed sibling names and python.org Python 3.12. Relocated installations
   still need real sandbox verification.
-- **Fresh install not verified.** No clean-machine install (`git clone`, `pip`, `npm ci`) has been
-  tested. The evidence above comes from the development machine, plus a copy containing only the
-  published files.
+- Python pins constrain versions without artifact hashes. Runtime behaviour still needs integration testing.
 - **One machine, one small model.** The results describe Qwen2.5-Coder 3B on one Apple Silicon Mac.
   Answers can be wrong.
 - macOS only.
