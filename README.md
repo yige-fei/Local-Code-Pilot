@@ -3,8 +3,7 @@
 Local-first AI coding assistant for Apple Silicon. It runs a local Qwen2.5-Coder 3B model through
 Ollama, reads only its own repository, and has a supervised AI Agent mode.
 
-**Status:** a personal project, tested on one machine (macOS 14.4, Apple Silicon). Its paths are
-hardcoded and a fresh install has not been verified, so it is **not yet generally reproducible**; see
+**Status:** a personal project, tested on one machine (macOS 14.4, Apple Silicon). A fresh install has not been verified, so it is **not yet generally reproducible**; see
 [Limitations](#limitations).
 
 ## Implemented
@@ -29,24 +28,20 @@ hardcoded and a fresh install has not been verified, so it is **not yet generall
   `examples/` workspace.
 - Live general web search. The agent's only online source is Wikipedia, after approval.
   SamToolkit's own `web_search` stays locked.
-- Platforms other than macOS, and a configurable install location.
+- Platforms other than macOS.
 
 ## Required layout and requirements (this release)
 
-The paths are hardcoded, so clone to exactly these locations. `git clone` would otherwise create
-`Local-Code-Pilot/`.
+LocalCodePilot searches its own source checkout. The commands below use `~/LocalCodePilot`.
+Only AI Agent mode requires these siblings under the same trusted parent (default `~/MCP-Toolbox`):
 
-```
-~/LocalCodePilot/                        this repository (required by Search codebase, Debug traceback, Explain)
-~/MCP-Toolbox/langchain-harness-lab/     only for AI Agent mode, with its own .venv
-~/MCP-Toolbox/sam-toolkit-mcp/           only for AI Agent mode, with its own .venv (used by the harness)
-```
+- `langchain-harness-lab/` with its own `.venv` and `supervisor_5b.py`
+- `sam-toolkit-mcp/` with its own `.venv`, `server.py` and fixed `examples/` workspace
 
-| Hardcoded path | Where |
-|---|---|
-| `~/LocalCodePilot` | `tools/repository_search.py` (`REPOSITORIES`), `tools/explain_source.py` (`ROOT`) |
-| `~/MCP-Toolbox/langchain-harness-lab/.venv/bin/python`, `supervisor_5b.py` | `server/agent_bridge.py` (`LAB`, `LAB_PYTHON`, `SUPERVISOR`) |
-| `~/MCP-Toolbox/sam-toolkit-mcp/examples` (shown as the agent's workspace) | `server/agent_bridge.py` (`WORKSPACE_LABEL`) |
+For another parent, set `LCP_TOOLBOX_ROOT="/absolute/Tool Box"` in the owner's server
+environment before startup. Use a canonical directory without symlinks, double quotes,
+backslashes or control characters. Never point it at untrusted code. The supervisor runs
+as the local user. Restart after changing the setting.
 
 Requirements:
 
@@ -68,8 +63,7 @@ Requirements:
     cd web && npm ci && npm run build && cd ..
 
 For AI Agent mode, first set up SamToolkit, then the harness, at the paths above (see their READMEs).
-Without them, every other function still works. The agent status then reports "The agent harness is not
-installed at ~/MCP-Toolbox/langchain-harness-lab." and no agent run can start.
+Missing agent dependencies leave ordinary chat and source search available.
 
 These steps have **not** been re-run on a clean machine.
 
@@ -89,7 +83,7 @@ no MCP, no network):
     node e2e/ui-check.mjs http://127.0.0.1:8799 /tmp/lcp-shots /tmp/lcp-ui              # 42/42 (see note)
     node e2e/view-code-check.mjs http://127.0.0.1:8799 /tmp/lcp-shots /tmp/lcp-ui ..    # 12/12
     node e2e/explain-code-check.mjs http://127.0.0.1:8799 /tmp/lcp-shots /tmp/lcp-ui    # 15/15
-    node e2e/agent-check.mjs ../.venv/bin/python /tmp/lcp-agent-ui /tmp/lcp-agent-shots # 70/70 (starts its own server)
+    node e2e/agent-check.mjs ../.venv/bin/python "/tmp/lcp-agent-$(uuidgen)" /tmp/lcp-agent-shots # 70/70 (starts its own server)
 
 On 2026-11-26, each of the first three checks ran against a fresh fake-server data directory.
 A copy containing only the files published in this repository passed the same 264 unit tests and
@@ -179,7 +173,7 @@ Launch (Ollama must be running), then open http://127.0.0.1:8765
 ## AI Agent mode
 
 Choose **AI Agent** in the `+` menu. LocalCodePilot starts the supervised LangGraph agent from
-`~/MCP-Toolbox/langchain-harness-lab` as a child process, with a fixed argument list, no shell and a
+`langchain-harness-lab/supervisor_5b.py` as a child process, with a fixed argument list, no shell and a
 minimal environment. The agent runs in the harness's own Python environment; nothing from the harness
 is imported into this server. How the parts fit together is described in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -250,9 +244,8 @@ It cannot read this repository, write files or run code.
 
 ## Limitations
 
-- **Hardcoded paths.** The clone locations under
-  [Required layout](#required-layout-and-requirements-this-release) are required. A clone anywhere else
-  breaks Search codebase, Debug traceback and Explain (`FileNotFoundError`), as well as AI Agent mode.
+- The agent requires fixed sibling names and python.org Python 3.12. Relocated installations
+  still need real sandbox verification.
 - **Fresh install not verified.** No clean-machine install (`git clone`, `pip`, `npm ci`) has been
   tested. The evidence above comes from the development machine, plus a copy containing only the
   published files.

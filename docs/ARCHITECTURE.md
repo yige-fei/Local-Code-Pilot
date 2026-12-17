@@ -9,10 +9,10 @@ It covers only what is implemented.
 | [langchain-harness-lab](https://github.com/yige-fei/langchain-harness-lab) | Supervisor, LangGraph agent, validator, approvals, Wikipedia worker | Child processes of LocalCodePilot, its own `.venv` |
 | [sam-toolkit-mcp](https://github.com/yige-fei/sam-toolkit-mcp) | Read-only file tools (`inspect_python`, `inspect_csv`) behind an MCP stdio server | Child process of the agent, its own `.venv` |
 
-The repositories never import each other's code. They are linked only by **fixed filesystem paths** and
+The repositories never import each other's code. They are linked only by a fixed sibling layout and
 by processes they start.
 
-## Required layout
+## Default layout
 
 ```
 ~/LocalCodePilot/                                   LocalCodePilot (its own .venv, web/dist built)
@@ -23,9 +23,12 @@ by processes they start.
 /Library/Frameworks/Python.framework/Versions/3.12  the only interpreter location the sandboxes allow
 ```
 
-These are hardcoded in `server/agent_bridge.py`, `tools/repository_search.py` and `tools/explain_source.py`
-(LocalCodePilot), and in `harness_config.py` and `supervisor_5b.py` (harness). Making them configurable is
-not part of this release.
+LocalCodePilot derives its own root from the source files. The owner can set
+`LCP_TOOLBOX_ROOT` at server startup. The bridge selects a fixed supervisor path under
+that parent. The supervisor and sandboxed agent derive the sibling paths from the
+Harness checkout using `runtime_paths.py`. Neither child inherits the root setting.
+The MCP transport explicitly sets `SAM_TOOLKIT_WORKSPACE` to the sibling's `examples/`.
+File reads are limited by application code. The sandbox profiles leave general reads available.
 
 ## Processes and trust boundaries
 
@@ -111,7 +114,7 @@ which stops at the approval card.
 
 ## Not implemented
 
-- Configurable paths, or platforms other than macOS.
+- Arbitrary workspace selection, or platforms other than macOS.
 - Running more than one tool per request, multi-step plans, or file writes.
 - The agent reading LocalCodePilot's own repository.
 - General web search. SamToolkit's `web_search` is locked and is not registered in the harness.

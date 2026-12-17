@@ -47,10 +47,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 HOME = Path.home()
-LAB = HOME / "MCP-Toolbox" / "langchain-harness-lab"
+# Owner setting captured once. Invalid layouts disable only agent requests.
+TOOLBOX = Path(os.environ.get("LCP_TOOLBOX_ROOT", str(HOME / "MCP-Toolbox")))
+FRAMEWORK_PYTHON = Path("/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12")
+LAB = TOOLBOX / "langchain-harness-lab"
 LAB_PYTHON = LAB / ".venv" / "bin" / "python"
 SUPERVISOR = LAB / "supervisor_5b.py"
-WORKSPACE_LABEL = str(HOME / "MCP-Toolbox" / "sam-toolkit-mcp" / "examples")  # fixed; never from the browser
+WORKSPACE_LABEL = str(TOOLBOX / "sam-toolkit-mcp" / "examples")  # fixed; never from the browser
 AGENT_MODEL = "hf.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF:Q4_K_M"
 ENV = {"PATH": "/usr/bin:/bin", "HOME": str(HOME), "LANG": "en_US.UTF-8"}
 FILE_TOOLS = frozenset({"inspect_python", "inspect_csv"})
@@ -441,17 +444,34 @@ def harness_problem() -> str | None:
         try:
             real = path.resolve(strict=True)
         except OSError:
-            return "The agent harness is not installed at ~/MCP-Toolbox/langchain-harness-lab."
+            return "The agent harness is not installed in the configured toolbox."
         for p in dict.fromkeys([real, *real.parents, path.parent, *path.parent.parents]):
             try:
                 st = os.stat(p)
             except OSError:
-                return "The agent harness is not installed at ~/MCP-Toolbox/langchain-harness-lab."
+                return "The agent harness is not installed in the configured toolbox."
             if _writable_by_others(st, stat.S_ISDIR(st.st_mode)):
                 return f"The agent harness path {p} is writable by other users; refusing to run it."
     if not os.access("/usr/bin/sandbox-exec", os.X_OK):
         return "macOS sandbox-exec is not available."
     return None
+
+
+def installation_problem() -> str | None:
+    """Only launch a canonical, owner-selected installation. Never import the other repo here."""
+    if not TOOLBOX.is_absolute() or TOOLBOX == Path("/") or any(
+            c in str(TOOLBOX) for c in ('"', chr(92))) or not str(TOOLBOX).isprintable():
+        return "Invalid LCP_TOOLBOX_ROOT. Use a canonical absolute directory."
+    try:
+        if (SUPERVISOR.resolve(strict=True) != SUPERVISOR or not SUPERVISOR.is_file()
+                or LAB_PYTHON.parent.resolve(strict=True) != LAB_PYTHON.parent):
+            return "Unexpected symlink or invalid harness path."
+        if (LAB_PYTHON.resolve(strict=True) != FRAMEWORK_PYTHON
+                or not os.access(LAB_PYTHON, os.X_OK)):
+            return "The harness requires python.org Python 3.12."
+    except (OSError, RuntimeError, ValueError):
+        return "The agent harness is not installed in the configured toolbox."
+    return harness_problem()
 
 
 class AgentBridge:
@@ -475,7 +495,7 @@ class AgentBridge:
         with self._status_lock:
             if not refresh and self._status_cache and time.monotonic() - self._status_cache[0] < STATUS_TTL_S:
                 return self._status_cache[1]
-            problem = harness_problem() if self.check_harness else None
+            problem = installation_problem() if self.check_harness else None
             report = {"ok": False, "error": problem} if problem else self._run_status_probe()
             self._status_cache = (time.monotonic(), report)
             return report
@@ -515,7 +535,7 @@ class AgentBridge:
         if not _ID.match(conversation_id) or not self.store.exists(conversation_id):
             raise BridgeError(404, "Chat not found.")
         if self.check_harness:
-            problem = harness_problem()
+            problem = installation_problem()
             if problem:
                 raise BridgeError(503, problem)
         res = self.resource_check()

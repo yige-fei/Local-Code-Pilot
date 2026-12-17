@@ -8,7 +8,7 @@ from pathlib import Path
 from langchain_core.tools import tool
 from langchain_ollama import ChatOllama
 
-ROOT = Path.home() / "LocalCodePilot"
+ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = frozenset({"main.py", "model_client.py"})
 MAX_BYTES = 8000
 MODEL = "hf.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF:Q4_K_M"

@@ -16,7 +16,7 @@ from pathlib import Path
 
 # Only named repositories in this registry may be accessed through public tools.
 # Adding another project requires an explicit change to trusted application code.
-REPOSITORIES = {"localcodepilot": Path.home() / "LocalCodePilot"}
+REPOSITORIES = {"localcodepilot": Path(__file__).resolve().parents[1]}
 
 SOURCE_SUFFIXES = frozenset({
     ".py", ".pyi", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs",

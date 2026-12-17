@@ -2,16 +2,17 @@
 // Starts tests/ui_fake_server.py itself (scripted model; tests/fake_supervisor.py instead of the real agent:
 // no model, no MCP server, no network), so it can also restart it.
 //   node e2e/agent-check.mjs <python> <data-dir> <screenshot-dir> [port]
+import { createAgentDirectory } from "./agent-directory.mjs";
 import { chromium } from "playwright-core";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const [python = "../.venv/bin/python", dataDir = "/tmp/lcp-agent-ui", shots = "./shots-agent", port = "8797"] =
+const [python = "../.venv/bin/python", requestedDir, shots = "./shots-agent", port = "8797"] =
   process.argv.slice(2);
 const base = `http://127.0.0.1:${port}`;
-rmSync(dataDir, { recursive: true, force: true });
-mkdirSync(dataDir, { recursive: true });
+const dataDir = createAgentDirectory(requestedDir);
+console.log("Fresh agent data directory", dataDir);
 mkdirSync(shots, { recursive: true });
 const results = [];
 // Section labels are uppercased by CSS, and innerText returns the rendered case.
