@@ -1,10 +1,11 @@
 # LocalCodePilot
 
 Local-first AI coding assistant for Apple Silicon. It runs a local Qwen2.5-Coder 3B model through
-Ollama, reads only its own repository, and has a supervised AI Agent mode.
+Ollama. Repository search targets this checkout. Supervised agent tools use a separate examples workspace.
 
-**Status:** a personal project, tested on one machine (macOS 14.4, Apple Silicon). Fresh local installation passed. See
-[Limitations](#limitations).
+**Experimental portfolio snapshot · R1.4. Full functional acceptance is withheld.**
+Browser tests used a fake supervisor. The separate live evaluation ran through the Harness directly.
+See the [case study, test results, limitations and troubleshooting guide](EVIDENCE.md).
 
 ## Implemented
 
@@ -50,7 +51,7 @@ Requirements:
   see its README.
 - Node.js `^20.19.0 || >=22.12.0`. Tested with Node 26.0.0 and npm 11.12.1. Optional WASM bindings have narrower engine ranges.
 - [Ollama](https://ollama.com) with `hf.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF:Q4_K_M` (about 2.1 GB).
-  Tested with Ollama 0.40.18. See [Licences](#licences).
+  R1.3 used Ollama 0.40.24. See [Licences](#licences).
 - Google Chrome, only for the browser checks.
 
 ## Setup from a fresh clone
@@ -59,8 +60,8 @@ On 2026-12-18 we tested a fresh local Git clone and a new, isolated virtual envi
 on the existing Apple Silicon Mac (macOS 14.4.1, python.org Python 3.12.6, pip 24.2).
 The toolbox parent was named `Tool Box`. Use this revision of the repository in a new
 directory. The public default branch may differ. Use public PyPI and no extra indexes.
-This checks installation on one machine. A clean machine, other platforms, real agent
-execution and sandbox enforcement remain unverified for this revision.
+R1.1B verified installation on this one Mac. Later runs exercised real sandbox profiles and
+part of the agent workflow. Independent clean-machine and cross-platform verification remain open.
 
 To reproduce the checkout from a local repository containing this revision, set
 `SOURCE` to its path, `REV` to the approved commit and `DEST` to a new checkout
@@ -93,30 +94,41 @@ Missing agent dependencies leave ordinary chat and source search available.
 
 ## Verify
 
-Offline checks (no model needed). Results from 2026-11-26 are shown on the right.
+Run from this checkout with the web build present. The unit and browser checks use model substitutes.
+The R1.2 results were 269/269 Python tests in each layout, 11/11 fixtures and 142/142 distinct browser checks.
 
-    .venv/bin/python -B -m unittest discover -s tests                 # 264 tests OK
-    .venv/bin/python -B tools/benchmark_agent.py --check-fixtures     # source targets 11/11, no model requests
-    cd web && npm run typecheck && cd ..                              # OK
+```bash
+.venv/bin/python -B -m unittest discover -s tests
+.venv/bin/python -B tools/benchmark_agent.py --check-fixtures
+(cd web && npm run typecheck && node --test --test-concurrency=1 e2e/agent-directory.test.mjs e2e/focus.test.mjs)
+```
 
-Browser checks with a scripted model, a fake agent supervisor and the installed Google Chrome (no model,
-no MCP, no network):
+For Chrome checks, use disposable directories. The agent test starts a fake supervisor and its own
+server on port 8797. Use a new, nonexistent agent data directory each time.
 
-    .venv/bin/python -B tests/ui_fake_server.py --data-dir /tmp/lcp-ui --port 8799   # in a second terminal
-    cd web
-    node e2e/ui-check.mjs http://127.0.0.1:8799 /tmp/lcp-shots /tmp/lcp-ui              # 42/42 (see note)
-    node e2e/view-code-check.mjs http://127.0.0.1:8799 /tmp/lcp-shots /tmp/lcp-ui ..    # 12/12
-    node e2e/explain-code-check.mjs http://127.0.0.1:8799 /tmp/lcp-shots /tmp/lcp-ui    # 15/15
-    node e2e/agent-check.mjs ../.venv/bin/python "/tmp/lcp-agent-$(uuidgen)" /tmp/lcp-agent-shots # 70/70 (starts its own server)
+```bash
+(cd web && node e2e/agent-check.mjs ../.venv/bin/python "/tmp/lcp-agent-$(uuidgen)" "$(mktemp -d)")
+```
 
-On 2026-11-26, each of the first three checks ran against a fresh fake-server data directory.
-A copy containing only the files published in this repository passed the same 264 unit tests and
-browser checks. Its `npm run build` produced the same asset files as the development build.
+For the other suites, set `DATA=$(mktemp -d)` and `SHOTS=$(mktemp -d)` at the project root.
+Start the following server in a second terminal with DATA set to the same absolute path.
 
-Known intermittent failure: `ui-check.mjs` sometimes reports 41/42, failing "focus returns to + button".
-The check reads the focus immediately after Escape closes the menu, without waiting for it. It failed in
-6 of 15 repeated runs on 2026-11-26, including 2 of 5 on the unchanged published commit `d2b5bdb`, so it
-predates AI Agent mode. A rerun passes. The test has not been changed.
+```bash
+.venv/bin/python -B tests/ui_fake_server.py --data-dir "$DATA" --port 8799
+```
+
+Run each command from the project root. Restart the fake server with the same DATA before the
+restart check. Stop it and use a fresh DATA directory for each of View and Explain.
+
+```bash
+(cd web && node e2e/ui-check.mjs http://127.0.0.1:8799 "$SHOTS" "$DATA" main)
+(cd web && node e2e/ui-check.mjs http://127.0.0.1:8799 "$SHOTS" "$DATA" restart)
+(cd web && node e2e/view-code-check.mjs http://127.0.0.1:8799 "$SHOTS" "$DATA" ..)
+(cd web && node e2e/explain-code-check.mjs http://127.0.0.1:8799 "$SHOTS" "$DATA")
+```
+
+The historical 41/42 UI failure came from sampling focus immediately after Escape. The corrected
+check waits up to one second for the specific trigger. A synthetic wrong-focus case verifies the failure path.
 
 ## Local web chat (V1)
 
@@ -209,7 +221,7 @@ approval card:
   `sam-toolkit-mcp/examples`), or
 - a Wikipedia search.
 
-It cannot read this repository, write files or run code.
+The file tools expose no repository inspection, edit or execution operation. The macOS profile permits general reads.
 
 **Approval.**
 
@@ -245,11 +257,9 @@ It cannot read this repository, write files or run code.
 
 **Evidence.**
 
-- The interface behaviour is covered by `web/e2e/agent-check.mjs` (70/70 on 2026-11-26, using
-  `tests/fake_supervisor.py` instead of the real agent).
-- The agent's decision quality on a 48-case held-out set (Phase 6D, no tool executed) is reported in the
-  [harness README](https://github.com/yige-fei/langchain-harness-lab#evaluation-evidence-phase-6d).
-- A full run with the real model was not repeated for this release.
+- The agent browser suite passed 70/70 in both layouts with a fake supervisor.
+- Historical Phase 6D stopped at first decisions or cards. The [R1.3 results](EVIDENCE.md)
+  include a real approval and one CSV execution through the Harness. The full live browser path remains unverified.
 
 ## Security notes
 
@@ -257,7 +267,7 @@ It cannot read this repository, write files or run code.
   cross-site writes.
 - There are no file, shell or editing endpoints. The source-reading routes take stored IDs, never a path
   from the browser.
-- No secrets are needed or stored.
+- Local inference requires no API key. Avoid entering secrets in stored chats.
 - Chat history lives outside the repository, at `~/Library/Application Support/LocalCodePilot/`. The
   file has mode 600 and the directory 700. The store refuses a database path inside the repository.
 - Model output is unverified text. Citation and location checks confirm *where* code is, not that an
@@ -268,9 +278,10 @@ It cannot read this repository, write files or run code.
 
 ## Limitations
 
-- The agent requires fixed sibling names and python.org Python 3.12. Relocated installations
-  still need real sandbox verification.
-- Python pins constrain versions without artifact hashes. Runtime behaviour still needs integration testing.
+- Fixed sibling names and python.org Python 3.12 are required. Relocated tests exposed intermittent
+  denial of a permitted loopback connection. An approved tool call can also end in a fallback answer.
+- Python pins constrain versions without artifact hashes. Keep optional Streamlit experiments separate.
+
 - **One machine, one small model.** The results describe Qwen2.5-Coder 3B on one Apple Silicon Mac.
   Answers can be wrong.
 - macOS only.

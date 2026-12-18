@@ -1,6 +1,6 @@
 # Architecture: LocalCodePilot, langchain-harness-lab and SamToolkit
 
-This document describes how the three repositories work together in AI Agent mode, as of this release.
+This document describes how the three repositories work together in AI Agent mode, in the experimental R1.4 snapshot.
 It covers only what is implemented.
 
 | Repository | Role | Runs as |
@@ -85,7 +85,7 @@ reach Wikipedia, and giving the agent HTTPS would weaken it. So the unsandboxed 
      itself.
    - A file approval never authorises a search.
 7. **Answer and clean up.**
-   - The answer and a trace are sent back as events. The trace separates supervisor-verified steps
+   - A failed file-answer call can yield a labelled deterministic fallback. The answer and a trace are sent back as events. The trace separates supervisor-verified steps
      from agent-reported ones.
    - The bridge stores the labelled answer in the local SQLite chat history.
    - On every exit path, the supervisor stops the agent's whole process tree (including the MCP server)
@@ -102,19 +102,15 @@ reach Wikipedia, and giving the agent HTTPS would weaken it. So the unsandboxed 
 
 ## What the tests cover
 
-| Suite | Covers | Uses |
-|---|---|---|
-| LocalCodePilot `tests/` (264) | API, storage, search, traceback, investigation and agent bridge (`test_agent_bridge.py`) | fake models; `tests/fake_supervisor.py` instead of the harness |
-| LocalCodePilot `web/e2e/*.mjs` (42 + 12 + 15 + 70 checks; one `ui-check` focus check is intermittent, see README) | Real interface in Chrome, including approval cards, refresh, other tabs, cancel, hostile text, restart, low disk | `tests/ui_fake_server.py` and `tests/fake_supervisor.py` |
-| Harness `tests/` (267, 4 skipped) | Validators, graph, supervisor control pipe and process lifecycle, sandbox isolation, grounding, clarification | fakes; real child processes and sandboxes; sockets blocked |
-| SamToolkit `tests/` (80) + `smoke_test.py` | Library, error contract, typed MCP outputs, locked web search, real stdio MCP | mocked HTTP |
-
-No suite runs the real model. The last measured real-model results are the harness's Phase 6D evaluation,
-which stops at the approval card.
+Read the [evidence and failure inventory](../EVIDENCE.md) for denominators and the attended CSV case.
+Chrome exercised the real UI with a fake supervisor and scripted model. A separate R1.2 integration
+check used the real supervisor and MCP with scripted model and approval callbacks.
+R1.3 used the real Harness and Qwen directly. The approved CSV result reached the user through a
+deterministic fallback. End-to-end browser operation with live inference remains unverified.
 
 ## Not implemented
 
 - Arbitrary workspace selection, or platforms other than macOS.
 - Running more than one tool per request, multi-step plans, or file writes.
-- The agent reading LocalCodePilot's own repository.
+- A SamToolkit operation for browsing the LocalCodePilot repository.
 - General web search. SamToolkit's `web_search` is locked and is not registered in the harness.
