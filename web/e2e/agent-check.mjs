@@ -6,10 +6,13 @@ import { createAgentDirectory } from "./agent-directory.mjs";
 import { chromium } from "playwright-core";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 const [python = "../.venv/bin/python", requestedDir, shots = "./shots-agent", port = "8797"] =
   process.argv.slice(2);
+const expectedWorkspace = join(process.env.LCP_TOOLBOX_ROOT ?? join(homedir(), "MCP-Toolbox"),
+  "sam-toolkit-mcp", "examples");
 const base = `http://127.0.0.1:${port}`;
 const dataDir = createAgentDirectory(requestedDir);
 console.log("Fresh agent data directory", dataDir);
@@ -97,7 +100,7 @@ await ask(page, "How many rows are in sales.csv?");
 await card(page).waitFor();
 const cardText = await card(page).innerText();
 check("approval card shows the exact operation", cardText.includes("inspect_csv") && cardText.includes('{"path":"sales.csv"}')
-  && cardText.includes("MCP-Toolbox/sam-toolkit-mcp/examples"), cardText.split("\n").slice(0, 6).join(" / "));
+  && cardText.includes(expectedWorkspace), cardText.split("\n").slice(0, 6).join(" / "));
 const code = (await page.getByTestId("approval-code").innerText()).trim();
 const approveBtn = card(page).getByRole("button", { name: "Approve", exact: true });
 check("Approve is disabled before the code is typed", await approveBtn.isDisabled());

@@ -2,6 +2,7 @@
 // Run against tests/ui_fake_server.py (scripted model, real API/storage/pipelines):
 //   node e2e/ui-check.mjs <base-url> <screenshot-dir> <data-dir> [phase]
 // phase "main" (default) runs the interaction checks; "restart" checks persistence after a restart.
+import { focusReturned } from "./focus.mjs";
 import { chromium } from "playwright-core";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -74,7 +75,7 @@ if (phase === "main") {
   await shot(page, "04-desktop-plus-menu");
   await page.keyboard.press("Escape");
   check("Escape closes the + menu", await page.getByRole("menu").count() === 0);
-  check("focus returns to + button", await plus.evaluate((el) => el === document.activeElement));
+  check("focus returns to + button", await focusReturned(page, plus));
   await plus.press("Enter");
   await page.getByRole("menu").waitFor();
   const llama = page.getByRole("menuitemradio", { name: /llama3\.2/ });

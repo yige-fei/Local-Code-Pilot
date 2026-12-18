@@ -40,7 +40,7 @@ def alive(pid: int) -> bool:
 
 def launcher_for(scenario: str):
     def launch(request, control_fd, events_fd):
-        return [sys.executable, "-I", FAKE, scenario, "--control-fd", str(control_fd), "--events-fd",
+        return [sys.executable, "-I", FAKE, scenario, ab.WORKSPACE_LABEL, "--control-fd", str(control_fd), "--events-fd",
                 str(events_fd), "--", request]
     return launch
 
@@ -278,6 +278,15 @@ class Expiry(AgentBase):
 
 
 class Hostile(AgentBase):
+    def test_valid_digest_for_different_workspace_is_denied(self):
+        client = self.make_client("wrong_workspace")
+        rid = self.start(client=client).json()["run"]["run_id"]
+        view = self.poll(rid, ("failed",), client=client)
+        self.assertIsNone(view["card"])
+        self.assertEqual(view["decision"], "deny")
+        self.assertIn("different workspace", " ".join(self.bridge.runs[rid].problems))
+
+
     def test_protocol_violations_stop_the_run_without_running_anything(self):
         for scenario in ("malformed", "bad_seq", "oversize", "unknown_type", "forged_card", "forged_approval",
                          "early_search", "crash"):

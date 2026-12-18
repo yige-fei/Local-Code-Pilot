@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from server.agent_bridge import WORKSPACE_LABEL, proposal_digest  # noqa: E402
+from server.agent_bridge import proposal_digest  # noqa: E402
 
 HOSTILE = '<img src=x onerror="alert(1)"> [click](javascript:alert(1)) **bold** ‮evil\x1b[2J'
 SPEC = {"provider": "Wikipedia (MediaWiki Action API)", "hostname": "en.wikipedia.org",
@@ -37,7 +37,8 @@ SPEC = {"provider": "Wikipedia (MediaWiki Action API)", "hostname": "en.wikipedi
 
 PROPOSAL, THREAD = os.urandom(16).hex(), "5b-" + os.urandom(6).hex()  # fresh per run, as in the real agent
 args = sys.argv[1:]
-scenario = args[0]
+# Both values come from the fixture launcher, before the request separator.
+scenario, workspace = args[:2]
 control = int(args[args.index("--control-fd") + 1])
 events = int(args[args.index("--events-fd") + 1])
 request = args[args.index("--") + 1]
@@ -54,7 +55,7 @@ def emit(kind, raw=None, **fields):
 def card_for(tool):
     args_ = {"query": "Rosetta Stone"} if tool == "wiki_search" else {"path": "sales.csv" if tool == "inspect_csv"
                                                                        else "demo.py"}
-    card = {"type": "tool_approval_request", "tool": tool, "arguments": args_, "workspace": WORKSPACE_LABEL,
+    card = {"type": "tool_approval_request", "tool": tool, "arguments": args_, "workspace": workspace,
             "user_reference": request[:200], "request": request, "proposal_id": PROPOSAL, "thread_id": THREAD}
     if tool == "wiki_search":
         card["search_spec"] = SPEC
@@ -180,6 +181,9 @@ elif scenario == "oversize":
     emit(None, raw=b'{"type": "agent_report", "seq": 2, "report": {"final": "' + b"x" * 140_000 + b'"}}\n')
 elif scenario == "unknown_type":
     emit("shell_command", command="rm -rf /")
+elif scenario == "wrong_workspace":
+    workspace += "/unexpected"
+    emit("card", card=card_for("inspect_csv"))  # digest covers the wrong workspace
 elif scenario == "forged_card":
     card = card_for("inspect_python")
     card["arguments"] = {"path": "../../etc/passwd.py"}  # digest no longer matches

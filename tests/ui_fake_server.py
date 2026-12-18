@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import uvicorn  # noqa: E402
 
-from server import api, storage  # noqa: E402
+from server import agent_bridge, api, storage  # noqa: E402
 from tools import chat_service as chat  # noqa: E402
 from tools import selected_code  # noqa: E402
 
@@ -119,7 +119,8 @@ def agent_options(data_dir: Path, approval_timeout: float) -> dict:
     def launcher(request, control_fd, events_fd):
         low = request.lower()
         scenario = next((sc for word, sc in AGENT_SCENARIOS if word in low), "direct")
-        return [sys.executable, "-I", str(FAKE_SUPERVISOR), scenario, "--control-fd", str(control_fd),
+        return [sys.executable, "-I", str(FAKE_SUPERVISOR), scenario, agent_bridge.WORKSPACE_LABEL,
+                "--control-fd", str(control_fd),
                 "--events-fd", str(events_fd), "--", request]
 
     def resource_check():
